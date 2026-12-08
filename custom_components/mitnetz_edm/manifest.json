@@ -1,6 +1,9 @@
 {
   "domain": "mitnetz_edm",
   "name": "Mitnetz Strom EDM",
+  "categories": [
+    "energy.meters_monitoring"
+  ],
   "codeowners": [
     "@Mike-F362"
   ],
