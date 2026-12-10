@@ -25,7 +25,11 @@ htmlcov/
 Thumbs.db
 
 # Local agent settings
-.claude/settings.local.json
+# Local Claude Code notes and settings (may hold local hosts and paths).
+# The project skills in .claude/skills/ are shared and must stay anonymous.
+CLAUDE.md
+.claude/*
+!.claude/skills/
 
 # Local test credentials and real meter identifiers. The meter point
 # designation together with a load profile is personal data - never commit it.
