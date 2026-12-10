@@ -81,18 +81,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: MitnetzEdmConfigEntry) -
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(async_update_listener))
 
     async_setup_services(hass)
 
     return True
-
-
-async def async_update_listener(
-    hass: HomeAssistant, entry: MitnetzEdmConfigEntry
-) -> None:
-    """Reload the entry when options change (interval/reload window/timeout)."""
-    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: MitnetzEdmConfigEntry) -> bool:

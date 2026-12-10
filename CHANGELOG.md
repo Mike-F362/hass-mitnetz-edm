@@ -70,6 +70,12 @@ and recorded history.
   English and points at the reconfigure flow.
 - `MeasurementKind`, `Quantity` and `Direction` are `StrEnum` rather than
   `(str, Enum)`; pairwise iteration uses `itertools.pairwise`.
+- The config entry no longer registers an update listener; saving the options
+  reloads the entry through `OptionsFlowWithReload`. Home Assistant 2026.10
+  logs a deprecation warning when the reconfigure flow updates an entry that
+  has an update listener, and the combination breaks in 2026.12. The reconfigure
+  flow already reloads through `async_update_reload_and_abort`, which now runs
+  once instead of alongside the listener's own reload.
 
 ## [1.0.0] - 2026-08-08
 

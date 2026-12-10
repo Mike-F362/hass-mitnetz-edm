@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import ConfigFlowResult, OptionsFlowWithReload
 import voluptuous as vol
 
 from .const import (
@@ -25,8 +25,15 @@ from .const import (
 )
 
 
-class MitnetzEdmOptionsFlow(OptionsFlow):
-    """Allow the user to change polling interval, reload window and timeout."""
+class MitnetzEdmOptionsFlow(OptionsFlowWithReload):
+    """Allow the user to change polling interval, reload window and timeout.
+
+    Every option is read once in async_setup_entry, so a change only takes
+    effect after a reload; OptionsFlowWithReload schedules it when the flow
+    finishes. An update listener must not do it instead: Home Assistant 2026.10
+    deprecates listeners on entries that the reconfigure flow reloads through
+    async_update_reload_and_abort, and the combination breaks in 2026.12.
+    """
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.data_entry_flow import FlowResultType
 import pytest
@@ -40,6 +40,12 @@ USER_INPUT = {
     CONF_UPDATE_INTERVAL: 15,
     CONF_RELOAD_WINDOW: 1440,
     CONF_TIMEOUT: 30,
+}
+
+OPTIONS_INPUT = {
+    CONF_UPDATE_INTERVAL: 60,
+    CONF_RELOAD_WINDOW: 2880,
+    CONF_TIMEOUT: 45,
 }
 
 
@@ -166,11 +172,7 @@ async def test_options_flow_updates_interval(hass, init_integration):
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        user_input={
-            CONF_UPDATE_INTERVAL: 60,
-            CONF_RELOAD_WINDOW: 2880,
-            CONF_TIMEOUT: 45,
-        },
+        user_input=OPTIONS_INPUT,
     )
     await hass.async_block_till_done()
 
@@ -186,17 +188,36 @@ async def test_options_change_applies_to_coordinator(hass, init_integration):
     result = await hass.config_entries.options.async_init(init_integration.entry_id)
     await hass.config_entries.options.async_configure(
         result["flow_id"],
-        user_input={
-            CONF_UPDATE_INTERVAL: 60,
-            CONF_RELOAD_WINDOW: 2880,
-            CONF_TIMEOUT: 45,
-        },
+        user_input=OPTIONS_INPUT,
     )
     await hass.async_block_till_done()
 
     coordinator = init_integration.runtime_data.coordinator
     assert coordinator.update_interval == timedelta(minutes=60)
     assert coordinator.reload_window == timedelta(minutes=2880)
+
+
+async def test_options_change_reloads_entry(hass, init_integration):
+    """Saving new options must rebuild the coordinator via a reload."""
+    runtime_data_before = init_integration.runtime_data
+
+    result = await hass.config_entries.options.async_init(init_integration.entry_id)
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input=OPTIONS_INPUT
+    )
+    await hass.async_block_till_done()
+
+    assert init_integration.state is ConfigEntryState.LOADED
+    assert init_integration.runtime_data is not runtime_data_before
+
+
+async def test_setup_registers_no_update_listener(init_integration):
+    """Reloads are scheduled by the flows, not by an update listener.
+
+    From Home Assistant 2026.10 on, async_update_reload_and_abort logs a
+    deprecation when the entry has an update listener; it breaks in 2026.12.
+    """
+    assert not init_integration.update_listeners
 
 
 # ------------------------------------------------------------ reconfigure ---
@@ -237,3 +258,21 @@ async def test_reconfigure_rejects_bad_credentials(
     assert result["errors"] == {"base": "invalid_auth"}
     # Nothing is written until the login succeeds.
     assert init_integration.data[CONF_USERNAME] != "new-user"
+
+
+async def test_reconfigure_reloads_entry_with_new_credentials(
+    hass, init_integration, mock_flow_client, caplog
+):
+    """New credentials take effect through the reload the flow requests."""
+    runtime_data_before = init_integration.runtime_data
+
+    result = await init_integration.start_reconfigure_flow(hass)
+    await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: "new-user", CONF_PASSWORD: "new-password"},
+    )
+    await hass.async_block_till_done()
+
+    assert init_integration.state is ConfigEntryState.LOADED
+    assert init_integration.runtime_data is not runtime_data_before
+    assert "update listener" not in caplog.text
