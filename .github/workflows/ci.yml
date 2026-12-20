@@ -54,9 +54,6 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
-          # brands: the check wants the icon to exist in home-assistant/brands.
-          # Drop this once that pull request is merged.
-          ignore: brands
 
   test:
     name: Pytest
