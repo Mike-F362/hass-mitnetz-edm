@@ -8,9 +8,9 @@
 > Name wird hier ausschließlich zur Identifikation des Portals verwendet, mit
 > dem diese Integration kommuniziert. Dieses Projekt ist inoffiziell, steht in
 > keiner Verbindung zu MITNETZ STROM GmbH und wird nicht von ihr unterstützt
-> oder autorisiert. Dieses Repository enthält kein Logo; das Integrationssymbol
-> wird separat bei [home-assistant/brands](https://github.com/home-assistant/brands)
-> eingereicht.
+> oder autorisiert. Das Symbol unter `custom_components/mitnetz_edm/brand/` ist
+> ein eigens für dieses Projekt gestaltetes, generisches Zeichen, nicht das Logo
+> von MITNETZ STROM.
 
 *English version: [README.md](README.md)*
 
@@ -37,6 +37,20 @@ HTTP-API ab (aiohttp) – kein Selenium, kein Playwright, kein Browser.
    `unavailable`, ein Fehler wird geloggt und eine Persistent Notification
    erzeugt.
 
+## Voraussetzungen
+
+- Ein intelligentes Messsystem im Netz der MITNETZ STROM und Zugangsdaten für
+  das EDM-Portal `https://edm.mitnetz-strom.de/`.
+- Dazu im Kundenportal `https://meine.mitnetz-strom.de/` und danach im
+  iMS-Portal `https://ims.mitnetz-strom.de/` anmelden. MITNETZ richtet dann den
+  Zugang zu `https://edm.mitnetz-strom.de/` ein und schickt die Zugangsdaten
+  per E-Mail.
+- MITNETZ bezeichnet diese Adresse als derzeit gültig und hat angekündigt, dass
+  die Funktion in das neue Kundenportal umzieht. Dann muss die Integration
+  angepasst werden.
+- Die Nutzungsbedingungen der MITNETZ STROM regeln einen automatisierten Abruf
+  von Daten nicht. Die Nutzung dieser Integration erfolgt auf eigenes Risiko.
+
 ## Installation (HACS)
 
 1. `https://github.com/Mike-F362/hass-mitnetz-edm` als "Custom repository"
@@ -51,6 +65,21 @@ HTTP-API ab (aiohttp) – kein Selenium, kein Playwright, kein Browser.
 Den Ordner `custom_components/mitnetz_edm` in das `custom_components`-
 Verzeichnis der Home-Assistant-Konfiguration kopieren und Home Assistant neu
 starten.
+
+## Update von 1.0.0
+
+Das Release 1.0.0 enthielt einen älteren Statistikimport. Ab Home Assistant
+2026.11 schreibt er gar keine Langzeitstatistik; auf älteren Versionen enthalten
+die meisten Stunden nur etwa ein Drittel der tatsächlichen Energie. Wer 1.0.0
+benutzt hat, hat in den `mitnetz_edm:`-Statistiken also keine oder zu niedrige
+Werte – zu niedrige erkennt man an stündlichen Zeilen von
+`mitnetz_edm:<line_id>_power` mit `min == max`.
+
+Zur Reparatur aktualisieren, Home Assistant neu starten und
+[`mitnetz_edm.import_history`](#service-mitnetz_edmimport_history) einmal
+aufrufen, vom ersten Tag der Daten bis zum aktuellen Datum und zur aktuellen
+Uhrzeit. Ein `end` vor der Gegenwart hinterlässt an dieser Stelle einen Sprung
+in der fortlaufenden Summe.
 
 ## Konfiguration
 
@@ -239,14 +268,22 @@ letzte API-Antwortzeit zur Verfügung. Zugangsdaten werden geschwärzt.
 
 ## Service: `mitnetz_edm.import_history`
 
-Erlaubt das gezielte Nachladen eines beliebigen Zeitraums:
+Erlaubt das gezielte Nachladen eines Zeitraums. Zeiten ohne Offset gelten als
+Ortszeit. Als `end` das aktuelle Datum und die aktuelle Uhrzeit angeben:
 
 ```yaml
 service: mitnetz_edm.import_history
 data:
   start: "2026-06-01T00:00:00"
-  end: "2026-06-30T23:59:59"
+  end: "2026-12-21T12:00:00"  # jetzt, zum Zeitpunkt des Aufrufs
 ```
+
+Der Import berechnet die fortlaufende Summe ab der Stunde vor `start` neu, die
+Zeilen nach `end` behalten aber ihre alte Summe. Ändert der Import Werte,
+hinterlässt ein `end` in der Vergangenheit an dieser Stelle einen Sprung, den
+das Energie-Dashboard als eine Stunde mit stark positivem oder negativem Wert
+zeigt. Lange Zeiträume dauern: Das Portal wird je Anfrage und Line nach sieben
+Tagen gefragt.
 
 ## Hinweise
 

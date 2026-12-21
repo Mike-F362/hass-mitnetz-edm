@@ -7,9 +7,9 @@
 > MITNETZ STROM and its logo are trademarks of MITNETZ STROM GmbH. The name is
 > used here solely to identify the portal this integration talks to. This
 > project is unofficial, is not affiliated with MITNETZ STROM GmbH, and is
-> neither endorsed nor authorised by them. No logo is bundled in this
-> repository; the integration icon is submitted separately to the
-> [home-assistant/brands](https://github.com/home-assistant/brands) repository.
+> neither endorsed nor authorised by them. The icon under
+> `custom_components/mitnetz_edm/brand/` is a generic symbol made for this
+> project, not the MITNETZ STROM logo.
 
 *Deutsche Fassung: [README_de.md](README_de.md)*
 
@@ -36,6 +36,20 @@ using `aiohttp` — no Selenium, no Playwright, no browser.
    made — this protects the account from being locked out. The coordinator goes
    `unavailable`, an error is logged and a persistent notification is created.
 
+## Requirements
+
+- A smart metering system (*intelligentes Messsystem*) in the MITNETZ STROM
+  grid and credentials for the EDM portal `https://edm.mitnetz-strom.de/`.
+- To get them, sign in to the customer portal `https://meine.mitnetz-strom.de/`
+  and then to the iMS portal `https://ims.mitnetz-strom.de/`. MITNETZ then sets
+  up access to `https://edm.mitnetz-strom.de/` and sends the credentials by
+  e-mail.
+- MITNETZ describes this address as the one currently in use and has announced
+  that the function will move to the new customer portal. When that happens,
+  the integration has to be adapted.
+- The terms of use of MITNETZ STROM do not address automated retrieval of
+  data. Use this integration at your own risk.
+
 ## Installation (HACS)
 
 1. Add `https://github.com/Mike-F362/hass-mitnetz-edm` as a "Custom repository"
@@ -48,6 +62,19 @@ using `aiohttp` — no Selenium, no Playwright, no browser.
 
 Copy the `custom_components/mitnetz_edm` folder into the `custom_components`
 directory of your Home Assistant configuration and restart Home Assistant.
+
+## Upgrading from 1.0.0
+
+Release 1.0.0 contained an older statistics import. On Home Assistant 2026.11
+and later it writes no long-term statistics at all; on earlier versions most
+hours hold only about a third of the real energy. If you used 1.0.0, your
+`mitnetz_edm:` statistics are either missing or too low — too low shows as
+hourly rows of `mitnetz_edm:<line_id>_power` with `min == max`.
+
+To repair them, update, restart Home Assistant and call
+[`mitnetz_edm.import_history`](#service-mitnetz_edmimport_history) once, from
+the first day of your data up to the current date and time. An `end` before
+the present leaves a step in the running total at that point.
 
 ## Configuration
 
@@ -230,14 +257,21 @@ last API response time. Credentials are redacted.
 
 ## Service: `mitnetz_edm.import_history`
 
-Backfills an arbitrary period on demand:
+Backfills a period on demand. Times without an offset are local time. Set
+`end` to the current date and time:
 
 ```yaml
 service: mitnetz_edm.import_history
 data:
   start: "2026-06-01T00:00:00"
-  end: "2026-06-30T23:59:59"
+  end: "2026-12-21T12:00:00"  # now, at the time of the call
 ```
+
+The import recalculates the running total from the hour before `start`, but
+rows after `end` keep their old total. If the import changes values, an `end`
+in the past leaves a step at that point, which the Energy Dashboard shows as
+one hour with a large positive or negative value. Long ranges take a while:
+the portal is asked for seven days per request and line.
 
 ## Notes
 
