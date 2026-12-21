@@ -50,6 +50,8 @@ async def test_setup_creates_sensors(hass, enable_custom_integrations, aioclient
 - Coordinator-Fehler: `UpdateFailed`/`ConfigEntryNotReady`/`ConfigEntryAuthFailed` gezielt provozieren und den Entitätszustand `unavailable` bzw. den Entry-Status prüfen.
 - Config-Flow: jeden Schritt inkl. Fehlerpfade (`cannot_connect`, `invalid_auth`, bereits konfiguriert → `abort`) und Reauth/Reconfigure.
 - Unload: `await hass.config_entries.async_unload(entry.entry_id)` → Entry `NOT_LOADED`, keine hängenden Listener/Timer (das Harness meldet Thread-/Timer-Lecks).
+- Entities über die Entity-Registry anhand der `unique_id` suchen (`er.async_get(hass).async_get_entity_id(domain, DOMAIN, unique_id)`), nicht über eine erratene `entity_id`: bei deutscher Serversprache folgt die `entity_id` neuer Entities der deutschen Übersetzung. Soll eine `entity_id` fest sein (Doku, Migration), mit `hass.config.language = "de"` vor dem Setup testen.
+- Geräte im eigenen Config Entry nachschlagen (`async_get_device_by_identifier(..., entry.entry_id)`), nicht mit dem veralteten `async_get_device`; Warnungen zu veralteten Aufrufen in `caplog` als Fehler behandeln. Bei Migrationen prüfen, dass ein zweiter Entry mit derselben Kennung ein eigenes Gerät bekommt.
 
 ## Zeit, Zeitzonen, Energie
 
@@ -69,6 +71,7 @@ Schreiben ist das Riskanteste in diesen Integrationen. Tests müssen belegen:
 ## Ausführen und Abschluss
 
 - Befehle stehen in der `CLAUDE.md` bzw. `pytest.ini`/CI des Repos (Windows: `.venv/Scripts/python.exe -m pytest -q tests`).
+- Die Testumgebung installiert man mit den `package_constraints.txt` des installierten Home Assistant (`pip install -r requirements-test.txt -c <constraints>`, wie in der CI): pip ignoriert sie sonst, und ein neueres `habluetooth` bricht die Fixtures von `pytest-homeassistant-custom-component`. Jede Version dieses Pakets bringt genau eine Home-Assistant-Version mit; welche der Lauf wirklich testet, steht in der Ausgabe von `homeassistant.const.__version__`, nicht im Namen des Jobs.
 - Repos mit zwei Testordnern: `tests/` (gestubbt, `-p no:homeassistant`) und `tests_integration/` (echtes HA, eigene venv) getrennt ausführen.
 - Vor „fertig“: komplette Suite grün, `ruff check .` und `ruff format --check .` sauber, Coverage der geänderten Module mit `--cov=custom_components.<domain> --cov-report=term-missing` ansehen; neue Zweige ohne Test benennen oder abdecken.
 - Ein Test, der nach dem Fix ohne Änderung grün war, beweist nichts: Regressionstest einmal gegen den alten Code laufen lassen (oder begründen, warum nicht möglich).
