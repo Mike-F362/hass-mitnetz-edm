@@ -1,0 +1,6 @@
+# Test environment for the minimum Home Assistant version promised in hacs.json.
+# Release 0.13.344 of pytest-homeassistant-custom-component pins
+# homeassistant==2026.7.0 (PyPI, requires Python 3.14). Move both together when
+# hacs.json changes; CI fails if they drift apart.
+pytest-homeassistant-custom-component==0.13.344
+pytest-cov>=7.1

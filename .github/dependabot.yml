@@ -15,3 +15,8 @@ updates:
       interval: weekly
     commit-message:
       prefix: "test"
+    ignore:
+      # requirements-test-min.txt pins the release that matches the minimum
+      # Home Assistant version in hacs.json; a newer one would silently raise
+      # the version the minimum job tests.
+      - dependency-name: "pytest-homeassistant-custom-component"

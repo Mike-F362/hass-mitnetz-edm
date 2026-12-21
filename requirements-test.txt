@@ -1,5 +1,10 @@
-pytest-homeassistant-custom-component
-pytest-cov
+# Test environment for the newest Home Assistant that
+# pytest-homeassistant-custom-component supports. Each release of that package
+# pins one exact homeassistant version, so the lower bound only keeps the pin at
+# or above the minimum in hacs.json; pip resolves the newest release. See
+# requirements-test-min.txt for the minimum.
+pytest-homeassistant-custom-component>=0.13.344
+pytest-cov>=7.1
 # HTTP is faked with aioclient_mock from pytest-homeassistant-custom-component,
 # not aioresponses: the latter touches aiohttp.ClientResponse internals and broke
 # when aiohttp made stream_writer a required argument.

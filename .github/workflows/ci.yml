@@ -18,9 +18,11 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Home Assistant 2026.7 runs on 3.13; the code uses StrEnum and datetime.UTC,
-  # which need 3.11+ anyway.
-  PYTHON_VERSION: "3.13"
+  # Home Assistant 2026.7 and later require Python 3.14, and so does every
+  # pytest-homeassistant-custom-component release from 2026.6 on. On an older
+  # interpreter pip silently resolves an old release of it (0.13.316, Home
+  # Assistant 2026.2.3) - below the minimum in hacs.json.
+  PYTHON_VERSION: "3.14"
 
 jobs:
   lint:
@@ -44,32 +46,76 @@ jobs:
       - uses: actions/checkout@v7
       # Home Assistant's own manifest/strings validator. Catches a malformed
       # manifest.json, missing translation keys and unknown iot_class values.
-      - uses: home-assistant/actions/hassfest@master
+      # Pinned to the commit of a release tag; Dependabot bumps it with the
+      # next tag.
+      - uses: home-assistant/actions/hassfest@07f46fd2e19967768b5fd3000f91f857452b767c # 2026.11.0
 
   hacs:
     name: HACS
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: hacs/action@main
+      # Pinned to a commit of the main branch: the last release tag (22.5.0)
+      # predates checks this repository relies on, such as the brands check.
+      # Dependabot only bumps pins to release tags, so update this by hand.
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main, 2026-12-21
         with:
           category: integration
 
   test:
-    name: Pytest
+    name: Pytest (${{ matrix.name }} Home Assistant)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The minimum version promised in hacs.json. Release 0.13.344 of
+          # pytest-homeassistant-custom-component pins homeassistant==2026.7.0
+          # (PyPI); move requirements-test-min.txt when hacs.json changes.
+          - name: minimum
+            requirements: requirements-test-min.txt
+            newest: false
+          # Whatever the newest release of pytest-homeassistant-custom-component
+          # pins; the weekly run picks up each new release. That release lags
+          # behind Home Assistant by a month or two (0.13.375 pins 2026.10.4),
+          # and upgrading Home Assistant on top of it does not work: 2026.12
+          # fails to import under the plugin.
+          - name: current
+            requirements: requirements-test.txt
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
+          cache-dependency-path: ${{ matrix.requirements }}
       - name: Install test dependencies
+        env:
+          REQUIREMENTS: ${{ matrix.requirements }}
         run: |
           pip install --upgrade pip
-          pip install -r requirements-test.txt
+          pip install -r "$REQUIREMENTS"
+          # pip ignores Home Assistant's package_constraints.txt, so newer
+          # releases of its dependencies slip in (habluetooth 10 breaks the
+          # fixtures of pytest-homeassistant-custom-component). Resolve again
+          # with the constraints of the Home Assistant that is installed.
+          constraints=$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / "package_constraints.txt")')
+          pip install -r "$REQUIREMENTS" -c "$constraints"
       - name: Report the Home Assistant version under test
-        run: python -c "from homeassistant.const import __version__; print(__version__)"
+        run: |
+          version=$(python -c "from homeassistant.const import __version__; print(__version__)")
+          echo "Home Assistant $version"
+          echo "Home Assistant $version (${{ matrix.name }})" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the minimum version matches hacs.json
+        if: matrix.name == 'minimum'
+        run: |
+          python - <<'EOF'
+          import json
+          from homeassistant.const import __version__
+          minimum = json.load(open("hacs.json"))["homeassistant"]
+          print(f"Home Assistant {__version__}, hacs.json minimum {minimum}")
+          assert __version__ == minimum, "update requirements-test-min.txt"
+          EOF
       - name: Run tests
         # The live suite talks to the real portal and needs credentials, so it
         # is excluded here and stays a local, opt-in tool.
