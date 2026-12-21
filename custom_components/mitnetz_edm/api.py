@@ -36,6 +36,12 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+#: The fetched values are the household's load profile, which is personal
+#: data. They are still the only way to tell a processing error from wrong
+#: portal data, so they get a logger of their own that has to be set to debug
+#: explicitly; debug logging of the integration alone does not include them.
+_VALUES_LOGGER = logging.getLogger(f"{__name__}.values")
+
 _CSRF_TOKEN_RE = re.compile(
     r'name=["\']_csrf_token["\']\s+value=["\']([^"\']+)["\']'
     r"|value=[\"']([^\"']+)[\"']\s+name=[\"']_csrf_token[\"']"
@@ -147,6 +153,43 @@ class TimeseriesResult:
         return timedelta(seconds=median)
 
 
+def _log_timeseries(
+    meterpoint: str,
+    line: str,
+    points: list[TimeseriesPoint],
+    kind: MeasurementKind,
+) -> None:
+    """Log a summary of a fetched series, and its values only on request."""
+    # The values logger inherits the integration's level unless it has a level
+    # of its own, so only an explicitly set level counts.
+    log_values = logging.NOTSET < _VALUES_LOGGER.level <= logging.DEBUG
+    if not (_LOGGER.isEnabledFor(logging.DEBUG) or log_values):
+        return
+
+    ordered = sorted(points, key=lambda p: p.timestamp)
+    if ordered:
+        _LOGGER.debug(
+            "Fetched %d datapoint(s) for %s/%s (kind=%s) from %s to %s, sum %s",
+            len(ordered),
+            meterpoint,
+            line,
+            kind,
+            ordered[0].timestamp.isoformat(),
+            ordered[-1].timestamp.isoformat(),
+            round(sum(p.value for p in ordered), 6),
+        )
+    else:
+        _LOGGER.debug("Fetched no datapoints for %s/%s", meterpoint, line)
+
+    if log_values:
+        _VALUES_LOGGER.debug(
+            "Values for %s/%s (interval start=value): %s",
+            meterpoint,
+            line,
+            " ".join(f"{p.timestamp.isoformat()}={p.value}" for p in ordered),
+        )
+
+
 class MitnetzEdmApiClient:
     """Thin async client around the Mitnetz Strom EDM web portal."""
 
@@ -177,9 +220,14 @@ class MitnetzEdmApiClient:
     async def login(self) -> None:
         """Perform the full login flow.
 
+        Only a bounce back to the login page means the credentials were
+        refused. Anything else that goes wrong - a maintenance page without
+        the login form, a landing page other than /analytics, a timeout - says
+        nothing about the password and must not be reported as if it did.
+
         Raises:
-            MitnetzAuthError: on invalid credentials or missing CSRF token.
-            MitnetzApiError: on unexpected transport/HTTP errors.
+            MitnetzAuthError: when the portal rejects the credentials.
+            MitnetzApiError: on network, timeout or unexpected portal responses.
 
         """
         _LOGGER.debug("Starting login flow against %s", LOGIN_PAGE_URL)
@@ -193,12 +241,17 @@ class MitnetzEdmApiClient:
                         f"Unexpected status {resp.status} while fetching login page"
                     )
                 html = await resp.text()
+        except TimeoutError as err:
+            raise MitnetzApiError("Timeout fetching login page") from err
         except aiohttp.ClientError as err:
             raise MitnetzApiError(f"Network error fetching login page: {err}") from err
 
         csrf_token = self._extract_csrf_token(html)
         if not csrf_token:
-            raise MitnetzAuthError("Could not locate CSRF token on login page")
+            raise MitnetzApiError(
+                "Could not locate CSRF token on login page; "
+                "the portal may be down for maintenance"
+            )
 
         form = {
             "_username": self._username,
@@ -216,6 +269,8 @@ class MitnetzEdmApiClient:
             ) as resp:
                 final_url = str(resp.url)
                 body = await resp.text()
+        except TimeoutError as err:
+            raise MitnetzApiError("Timeout during login POST") from err
         except aiohttp.ClientError as err:
             raise MitnetzApiError(f"Network error during login POST: {err}") from err
 
@@ -224,10 +279,9 @@ class MitnetzEdmApiClient:
             raise MitnetzAuthError("Login rejected - check username/password")
 
         if "analytics" not in final_url and "analytics" not in body.lower():
-            _LOGGER.debug("Login landed on unexpected URL: %s", final_url)
-            raise MitnetzAuthError(
-                "Login did not redirect to /analytics as expected; "
-                "credentials may be invalid"
+            raise MitnetzApiError(
+                f"Login landed on {final_url} instead of /analytics; "
+                "the portal may be down for maintenance"
             )
 
         self._logged_in = True
@@ -311,25 +365,7 @@ class MitnetzEdmApiClient:
         data = await self._get_json(url)
         points = self._parse_timeseries_payload(data)
         kind = self._infer_measurement_kind(points)
-        _LOGGER.debug(
-            "Fetched %d datapoint(s) for %s/%s (kind=%s)",
-            len(points),
-            meterpoint,
-            line,
-            kind,
-        )
-        if _LOGGER.isEnabledFor(logging.DEBUG):
-            # The raw values are the only way to tell a processing error from
-            # wrong portal data, so they are worth one long line at debug level.
-            _LOGGER.debug(
-                "Values for %s/%s (interval start=value): %s",
-                meterpoint,
-                line,
-                " ".join(
-                    f"{p.timestamp.isoformat()}={p.value}"
-                    for p in sorted(points, key=lambda p: p.timestamp)
-                ),
-            )
+        _log_timeseries(meterpoint, line, points, kind)
         return TimeseriesResult(points=points, kind=kind)
 
     @staticmethod
@@ -355,18 +391,17 @@ class MitnetzEdmApiClient:
         # 3) {"data": [{"x": ..., "y": ...}, ...]}
         if isinstance(data, dict) and "timestamps" in data and "values" in data:
             # Prefer the explicit start edge when the portal supplies it.
-            starts = data.get("timestampsLeft")
             ends = data["timestamps"]
-            use_starts = isinstance(starts, list) and len(starts) == len(ends)
+            starts = data.get("timestampsLeft")
+            if not isinstance(starts, list) or len(starts) != len(ends):
+                starts = None
 
-            for ts, value in zip(
-                starts if use_starts else ends, data["values"], strict=False
-            ):
+            for ts, value in zip(starts or ends, data["values"], strict=False):
                 parsed = MitnetzEdmApiClient._parse_point(ts, value)
                 if parsed is not None:
                     points.append(parsed)
 
-            if not use_starts:
+            if starts is None:
                 # Older or reduced payloads omit timestampsLeft. The timestamps
                 # are still interval ends, so shift them back by the interval
                 # length, which can only be measured once all points are parsed.
@@ -555,5 +590,7 @@ class MitnetzEdmApiClient:
                     raise MitnetzApiError(
                         f"Could not decode JSON from {url}: {err}"
                     ) from err
+        except TimeoutError as err:
+            raise MitnetzApiError(f"Timeout fetching {url}") from err
         except aiohttp.ClientError as err:
             raise MitnetzApiError(f"Network error fetching {url}: {err}") from err

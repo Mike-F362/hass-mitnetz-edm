@@ -18,9 +18,15 @@ updated in lockstep with the aiohttp version Home Assistant pins.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+import logging
 from zoneinfo import ZoneInfo
 
+from aiohttp import ClientConnectionError
 import pytest
+from pytest_homeassistant_custom_component.test_util.aiohttp import (
+    AiohttpClientMockResponse,
+)
+from yarl import URL
 
 from custom_components.mitnetz_edm.api import (
     MeasurementKind,
@@ -161,23 +167,72 @@ async def test_login_extracts_csrf_token(client, aioclient_mock):
     assert posted["_password"] == "secret"
 
 
-async def test_login_without_csrf_token_raises(client, aioclient_mock):
-    aioclient_mock.get(LOGIN_PAGE_URL, text="<html>no form here</html>")
+def assert_portal_error(excinfo: pytest.ExceptionInfo[MitnetzApiError]) -> None:
+    """A portal or network failure must never read as rejected credentials."""
+    assert not isinstance(excinfo.value, MitnetzAuthError)
 
-    with pytest.raises(MitnetzAuthError, match="CSRF"):
+
+async def test_login_page_without_csrf_token_is_a_portal_error(client, aioclient_mock):
+    """A maintenance page has no login form; that is no wrong password."""
+    aioclient_mock.get(LOGIN_PAGE_URL, text="<html>Maintenance</html>")
+
+    with pytest.raises(MitnetzApiError, match="CSRF") as excinfo:
         await client.login()
 
+    assert_portal_error(excinfo)
     assert client.is_logged_in is False
 
 
 async def test_login_rejected_credentials(client, aioclient_mock):
     """A bounce back to /login means the credentials were refused."""
+
+    async def _redirect_to_login(method, url, data):
+        return AiohttpClientMockResponse(
+            method, URL(LOGIN_PAGE_URL), text="<html>Anmeldung</html>"
+        )
+
     aioclient_mock.get(LOGIN_PAGE_URL, text=LOGIN_HTML)
-    aioclient_mock.post(LOGIN_CHECK_URL, text="<html>Anmeldung</html>")
+    aioclient_mock.post(LOGIN_CHECK_URL, side_effect=_redirect_to_login)
 
     with pytest.raises(MitnetzAuthError):
         await client.login()
 
+    assert client.is_logged_in is False
+
+
+async def test_login_not_reaching_analytics_is_a_portal_error(client, aioclient_mock):
+    """Landing anywhere but /login or /analytics is a portal problem."""
+    aioclient_mock.get(LOGIN_PAGE_URL, text=LOGIN_HTML)
+    aioclient_mock.post(LOGIN_CHECK_URL, text="<html>Service unavailable</html>")
+
+    with pytest.raises(MitnetzApiError) as excinfo:
+        await client.login()
+
+    assert_portal_error(excinfo)
+    assert client.is_logged_in is False
+
+
+#: The total timeout of aiohttp raises TimeoutError, which is no ClientError.
+TRANSPORT_ERRORS = [
+    pytest.param(TimeoutError(), "Timeout", id="timeout"),
+    pytest.param(ClientConnectionError("reset"), "Network error", id="network"),
+]
+
+
+@pytest.mark.parametrize(("exc", "message"), TRANSPORT_ERRORS)
+@pytest.mark.parametrize("failing", ["get", "post"], ids=["login-page", "login-post"])
+async def test_login_transport_error_is_a_portal_error(
+    client, aioclient_mock, failing, exc, message
+):
+    page = {"exc": exc} if failing == "get" else {"text": LOGIN_HTML}
+    check = {"exc": exc} if failing == "post" else {"text": "analytics"}
+    aioclient_mock.get(LOGIN_PAGE_URL, **page)
+    aioclient_mock.post(LOGIN_CHECK_URL, **check)
+
+    with pytest.raises(MitnetzApiError, match=message) as excinfo:
+        await client.login()
+
+    assert_portal_error(excinfo)
     assert client.is_logged_in is False
 
 
@@ -289,6 +344,33 @@ async def test_unexpected_status_raises_api_error(client, aioclient_mock):
 
     with pytest.raises(MitnetzApiError, match="404"):
         await client.get_measurement_points()
+
+
+@pytest.mark.parametrize(("exc", "message"), TRANSPORT_ERRORS)
+async def test_api_transport_error_is_a_portal_error(
+    client, aioclient_mock, exc, message
+):
+    aioclient_mock.get(MEASUREMENT_POINTS_URL, exc=exc)
+
+    with pytest.raises(MitnetzApiError, match=message) as excinfo:
+        await client.get_measurement_points()
+
+    assert_portal_error(excinfo)
+    assert not isinstance(excinfo.value, MitnetzSessionExpiredError)
+
+
+async def test_broken_json_is_a_portal_error(client, aioclient_mock):
+    aioclient_mock.get(
+        MEASUREMENT_POINTS_URL,
+        text='{"type": "root", "childs": [',
+        headers={"Content-Type": "application/json"},
+    )
+
+    with pytest.raises(MitnetzApiError, match="JSON") as excinfo:
+        await client.get_measurement_points()
+
+    assert_portal_error(excinfo)
+    assert not isinstance(excinfo.value, MitnetzSessionExpiredError)
 
 
 # ---------------------------------------------------------------- timeseries ---
@@ -427,6 +509,52 @@ async def test_timeseries_uses_the_interval_start_edge(client, aioclient_mock):
 
     peak = max(result.points, key=lambda p: p.value)
     assert peak.timestamp == datetime(2026, 8, 6, 12, 0, tzinfo=UTC)
+
+
+# ---------------------------------------------------------------- debug log ---
+
+PROFILE_PAYLOAD = {
+    "timestampsLeft": ["2026-08-01T10:00:00+02:00", "2026-08-01T10:15:00+02:00"],
+    "timestamps": ["2026-08-01T10:15:00+02:00", "2026-08-01T10:30:00+02:00"],
+    "values": [0.125, 0.5],
+}
+VALUES_LOGGER = "custom_components.mitnetz_edm.api.values"
+
+
+async def test_debug_log_summarises_the_series(client, aioclient_mock, caplog):
+    """The load profile is personal data; integration debug logs omit it."""
+    caplog.set_level(logging.DEBUG, logger="custom_components.mitnetz_edm")
+    aioclient_mock.get(timeseries_url(), json=PROFILE_PAYLOAD)
+
+    await client.get_timeseries("MP", "L", DAY_START, DAY_END)
+
+    assert (
+        "Fetched 2 datapoint(s) for MP/L (kind=unknown) from "
+        "2026-08-01T10:00:00+02:00 to 2026-08-01T10:15:00+02:00, sum 0.625"
+    ) in caplog.text
+    assert "=0.125" not in caplog.text
+
+
+async def test_debug_log_reports_an_empty_series(client, aioclient_mock, caplog):
+    caplog.set_level(logging.DEBUG, logger="custom_components.mitnetz_edm")
+    aioclient_mock.get(timeseries_url(), json={"timestamps": [], "values": []})
+
+    await client.get_timeseries("MP", "L", DAY_START, DAY_END)
+
+    assert "Fetched no datapoints for MP/L" in caplog.text
+
+
+async def test_debug_log_lists_values_on_their_own_logger(
+    client, aioclient_mock, caplog
+):
+    caplog.set_level(logging.DEBUG, logger=VALUES_LOGGER)
+    aioclient_mock.get(timeseries_url(), json=PROFILE_PAYLOAD)
+
+    await client.get_timeseries("MP", "L", DAY_START, DAY_END)
+
+    assert (
+        "2026-08-01T10:00:00+02:00=0.125 2026-08-01T10:15:00+02:00=0.5"
+    ) in caplog.text
 
 
 # ------------------------------------------- measurement point tree variants ---
