@@ -13,6 +13,7 @@ import voluptuous as vol
 from custom_components.mitnetz_edm.api import MitnetzApiError, MitnetzAuthError
 from custom_components.mitnetz_edm.const import (
     CONF_RELOAD_WINDOW,
+    CONF_STALE_INTERVALS,
     CONF_TIMEOUT,
     CONF_UPDATE_INTERVAL,
     DOMAIN,
@@ -66,6 +67,28 @@ async def test_user_flow_creates_entry(hass, mock_flow_client):
     assert result["data"][CONF_USERNAME] == "test-user"
     # The password is stored in data, never in options.
     assert CONF_PASSWORD not in result["options"]
+
+
+async def test_user_flow_stores_entered_options(hass, mock_flow_client):
+    """Options entered during setup must be stored, not replaced by defaults."""
+    entered = {
+        CONF_UPDATE_INTERVAL: 60,
+        CONF_RELOAD_WINDOW: 7 * 24 * 60,
+        CONF_STALE_INTERVALS: 8,
+        CONF_TIMEOUT: 90,
+    }
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with patch("custom_components.mitnetz_edm.async_setup_entry", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_USERNAME: "test-user", CONF_PASSWORD: "test-password", **entered},
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert dict(result["result"].options) == entered
 
 
 async def test_user_flow_validates_credentials(hass, mock_flow_client):

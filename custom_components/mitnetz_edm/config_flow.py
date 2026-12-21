@@ -74,10 +74,10 @@ class MitnetzEdmConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_PASSWORD: user_input[CONF_PASSWORD],
                     },
                     options={
-                        CONF_UPDATE_INTERVAL: DEFAULT_UPDATE_INTERVAL_MIN,
-                        CONF_RELOAD_WINDOW: DEFAULT_RELOAD_WINDOW_HOURS * 60,
-                        CONF_STALE_INTERVALS: DEFAULT_STALE_INTERVALS,
-                        CONF_TIMEOUT: DEFAULT_TIMEOUT_SEC,
+                        CONF_UPDATE_INTERVAL: user_input[CONF_UPDATE_INTERVAL],
+                        CONF_RELOAD_WINDOW: user_input[CONF_RELOAD_WINDOW],
+                        CONF_STALE_INTERVALS: user_input[CONF_STALE_INTERVALS],
+                        CONF_TIMEOUT: user_input[CONF_TIMEOUT],
                     },
                 )
 
