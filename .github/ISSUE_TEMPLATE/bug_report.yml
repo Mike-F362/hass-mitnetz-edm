@@ -8,7 +8,8 @@ body:
         Almost every issue with this integration comes down to *which OBIS
         lines your portal account exposes* — that differs per meter and per
         contract. The diagnostics download answers it in one step, so please
-        attach it. It has credentials redacted, but do check it before posting.
+        attach it. It contains your options, session state and counts of
+        measurement points and lines, but no portal credentials and no IDs.
 
   - type: textarea
     id: what-happened
@@ -41,9 +42,9 @@ body:
       label: Diagnostics
       description: >-
         Settings → Devices & Services → Mitnetz Strom EDM → ⋮ → Download
-        diagnostics. Paste or attach the file. Credentials are redacted
-        automatically; the measurement point IDs are not, so redact those
-        yourself if you would rather not publish them.
+        diagnostics. Paste or attach the file. It holds the options, the
+        session state and the number of measurement points and lines; it does
+        not contain credentials or measurement point IDs.
       render: json
     validations:
       required: true
@@ -64,8 +65,12 @@ body:
       label: Log output
       description: >-
         Enable debug logging for `custom_components.mitnetz_edm`, reproduce,
-        then paste the log. Check it for your meter point designation before
-        posting.
+        then paste the log. The log names the internal measurement point and
+        line IDs of your portal account, and it contains your own load
+        profile whenever the output of the raw values is on (newer versions
+        switch it on separately, with the logger
+        `custom_components.mitnetz_edm.api.values`). Read it before posting
+        and leave out what you do not want to publish.
       render: shell
     validations:
       required: false
