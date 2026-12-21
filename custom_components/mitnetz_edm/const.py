@@ -85,10 +85,6 @@ TIMESERIES_URL_TEMPLATE: Final = (
     f"{BASE_URL}/data/mpline/genericto/{{meterpoint}}/{{line}}/{{start}}/{{end}}/base"
 )
 
-# --- Login re-try backoff (seconds) -----------------------------------------
-LOGIN_RETRY_DELAYS: Final = (5, 15, 30)
-MAX_LOGIN_ATTEMPTS: Final = 3
-
 # --- Misc ---------------------------------------------------------------
 PLATFORMS: Final = ["sensor"]
 SCAN_INTERVAL_FALLBACK: Final = timedelta(minutes=DEFAULT_UPDATE_INTERVAL_MIN)

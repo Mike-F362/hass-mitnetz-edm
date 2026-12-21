@@ -2,22 +2,23 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
 
 from homeassistant.components.persistent_notification import (
-    async_create as pn_create,
+    async_dismiss as pn_dismiss,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .api import (
     MeasurementKind,
     MeasurementPoint,
+    MitnetzApiError,
     MitnetzAuthError,
     MitnetzEdmApiClient,
     MitnetzSessionExpiredError,
@@ -26,13 +27,10 @@ from .api import (
 )
 from .const import (
     DEFAULT_STALE_INTERVALS,
-    DEVICE_NAME,
     DOMAIN,
     FALLBACK_MEASUREMENT_INTERVAL_MIN,
     FINALISATION_LOOKBACK_DAYS,
     HISTORY_CHUNK,
-    LOGIN_RETRY_DELAYS,
-    MAX_LOGIN_ATTEMPTS,
     NAME_POWER_SUFFIX,
 )
 from .obis import Quantity, classify_line
@@ -167,11 +165,11 @@ class MitnetzEdmData:
 class MitnetzEdmCoordinator(DataUpdateCoordinator[MitnetzEdmData]):
     """Coordinates polling of the Mitnetz EDM portal.
 
-    Handles automatic re-login on session expiry with capped retries and
-    exponential-ish backoff, to avoid triggering an account lockout on the
-    Mitnetz side. After exhausting retries, the coordinator becomes
-    unavailable, logs an error, and raises a persistent notification; it
-    will not attempt further logins until the next scheduled poll.
+    Signs in again when the session expires, at most once per poll. A login
+    the portal rejects is not repeated, to avoid locking the account: it
+    raises ConfigEntryAuthFailed, polling stops and Home Assistant asks the
+    user for the new password. Network and portal errors mark the poll as
+    failed; the next scheduled poll is the next attempt.
     """
 
     config_entry: ConfigEntry
@@ -205,58 +203,39 @@ class MitnetzEdmCoordinator(DataUpdateCoordinator[MitnetzEdmData]):
         self._interval_warning_issued = False
 
     async def _async_update_data(self) -> MitnetzEdmData:
-        """Fetch data from the portal, recovering from session expiry."""
-        if not self.api.is_logged_in:
-            await self._ensure_logged_in()
+        """Fetch data from the portal, signing in at most once per poll.
 
+        A session that expires during the poll is renewed once. If the fresh
+        session fails as well, the poll fails and the next one tries again.
+        """
         try:
-            return await self._fetch_all()
-        except MitnetzSessionExpiredError:
-            _LOGGER.debug("Session expired mid-update, re-authenticating")
-            await self._ensure_logged_in()
-            return await self._fetch_all()
+            if not self.api.is_logged_in:
+                await self._ensure_logged_in()
+                return await self._fetch_all()
+            try:
+                return await self._fetch_all()
+            except MitnetzSessionExpiredError:
+                _LOGGER.debug("Session expired mid-update, signing in again")
+                await self._ensure_logged_in()
+                return await self._fetch_all()
+        except MitnetzApiError as err:
+            raise UpdateFailed(f"Error communicating with the portal: {err}") from err
 
     async def _ensure_logged_in(self) -> None:
-        """Log in, retrying up to MAX_LOGIN_ATTEMPTS times with backoff."""
-        last_error: Exception | None = None
-        for attempt in range(1, MAX_LOGIN_ATTEMPTS + 1):
-            try:
-                await self.api.login()
-                return
-            except MitnetzAuthError as err:
-                last_error = err
-                _LOGGER.error(
-                    "Login attempt %d/%d failed: %s", attempt, MAX_LOGIN_ATTEMPTS, err
-                )
-            except Exception as err:
-                last_error = err
-                _LOGGER.error(
-                    "Login attempt %d/%d errored: %s", attempt, MAX_LOGIN_ATTEMPTS, err
-                )
+        """Sign in once; a rejected password starts reauthentication.
 
-            if attempt < MAX_LOGIN_ATTEMPTS:
-                delay = LOGIN_RETRY_DELAYS[
-                    min(attempt - 1, len(LOGIN_RETRY_DELAYS) - 1)
-                ]
-                _LOGGER.debug("Waiting %ds before next login attempt", delay)
-                await asyncio.sleep(delay)
-
-        # All attempts exhausted.
-        pn_create(
-            self.hass,
-            (
-                f"Signing in to the {DEVICE_NAME} portal failed repeatedly. No "
-                "further login attempts will be made for now, to avoid locking "
-                "the account out. Check the credentials via Reconfigure, then "
-                "reload the integration."
-            ),
-            title=f"{DEVICE_NAME}: login failed",
-            notification_id=f"{DOMAIN}_login_failed",
-        )
-        raise UpdateFailed(
-            f"Could not establish a session after {MAX_LOGIN_ATTEMPTS} attempts: "
-            f"{last_error}"
-        )
+        There is no retry: repeating a rejected password is what gets accounts
+        locked, and a network or portal error is retried by the next poll.
+        """
+        try:
+            await self.api.login()
+        except MitnetzAuthError as err:
+            raise ConfigEntryAuthFailed(
+                f"The portal rejected the login: {err}"
+            ) from err
+        # Versions up to 1.1.0 raised this notification after failed logins;
+        # reauthentication has replaced it.
+        pn_dismiss(self.hass, f"{DOMAIN}_login_failed")
 
     async def _fetch_all(self) -> MitnetzEdmData:
         points = await self.api.get_measurement_points()
