@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import aiohttp
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.data_entry_flow import FlowResultType
@@ -26,13 +29,18 @@ def _env(integration_env):
 
 
 @pytest.fixture
-def mock_flow_client():
+def mock_flow_client_cls():
     """Patch the client used by the config flow for credential validation."""
     with patch(
         "custom_components.mitnetz_edm.config_flow.MitnetzEdmApiClient", autospec=True
     ) as client_cls:
         client_cls.return_value.login = AsyncMock()
-        yield client_cls.return_value
+        yield client_cls
+
+
+@pytest.fixture
+def mock_flow_client(mock_flow_client_cls):
+    return mock_flow_client_cls.return_value
 
 
 USER_INPUT = {
@@ -102,8 +110,20 @@ async def test_user_flow_validates_credentials(hass, mock_flow_client):
     mock_flow_client.login.assert_awaited_once()
 
 
-async def test_invalid_auth_shows_error(hass, mock_flow_client):
-    mock_flow_client.login.side_effect = MitnetzAuthError("bad credentials")
+#: Login failures and the form error each one must produce. A timeout is
+#: translated by the client; the flow must survive a raw one all the same.
+LOGIN_ERRORS = [
+    pytest.param(MitnetzAuthError("bad credentials"), "invalid_auth", id="auth"),
+    pytest.param(MitnetzApiError("maintenance page"), "cannot_connect", id="portal"),
+    pytest.param(aiohttp.ClientError("network down"), "cannot_connect", id="network"),
+    pytest.param(TimeoutError(), "cannot_connect", id="timeout"),
+    pytest.param(RuntimeError("unexpected"), "unknown", id="unexpected"),
+]
+
+
+@pytest.mark.parametrize(("exc", "error"), LOGIN_ERRORS)
+async def test_user_flow_login_error_shows_error(hass, mock_flow_client, exc, error):
+    mock_flow_client.login.side_effect = exc
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -113,11 +133,24 @@ async def test_invalid_auth_shows_error(hass, mock_flow_client):
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "invalid_auth"}
+    assert result["errors"] == {"base": error}
 
 
-async def test_cannot_connect_shows_error(hass, mock_flow_client):
-    mock_flow_client.login.side_effect = MitnetzApiError("network down")
+async def test_unexpected_login_error_is_logged(hass, mock_flow_client, caplog):
+    mock_flow_client.login.side_effect = RuntimeError("unexpected")
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
+
+    assert "Unexpected error while signing in" in caplog.text
+
+
+@pytest.mark.parametrize(("exc", "error"), LOGIN_ERRORS)
+async def test_recovers_after_failed_attempt(hass, mock_flow_client, exc, error):
+    """A corrected password or a portal back online must succeed."""
+    mock_flow_client.login.side_effect = exc
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -125,22 +158,7 @@ async def test_cannot_connect_shows_error(hass, mock_flow_client):
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], USER_INPUT
     )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
-
-
-async def test_recovers_after_failed_attempt(hass, mock_flow_client):
-    """A corrected password on the second try must succeed."""
-    mock_flow_client.login.side_effect = MitnetzAuthError("bad credentials")
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], USER_INPUT
-    )
-    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
 
     mock_flow_client.login.side_effect = None
     with patch("custom_components.mitnetz_edm.async_setup_entry", return_value=True):
@@ -256,31 +274,59 @@ async def test_reconfigure_updates_credentials(
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_USERNAME: "new-user", CONF_PASSWORD: "new-password"},
+        {CONF_USERNAME: "Test-User", CONF_PASSWORD: "new-password"},
     )
     await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    assert init_integration.data[CONF_USERNAME] == "new-user"
+    # The portal ignores case in user names, and so does the unique ID.
+    assert init_integration.data[CONF_USERNAME] == "Test-User"
     assert init_integration.data[CONF_PASSWORD] == "new-password"
 
 
-async def test_reconfigure_rejects_bad_credentials(
-    hass, init_integration, mock_flow_client
+@pytest.mark.parametrize(("exc", "error"), LOGIN_ERRORS)
+async def test_reconfigure_login_error_shows_error(
+    hass, init_integration, mock_flow_client, exc, error
 ):
-    mock_flow_client.login.side_effect = MitnetzAuthError("bad credentials")
+    mock_flow_client.login.side_effect = exc
 
     result = await init_integration.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_USERNAME: "new-user", CONF_PASSWORD: "wrong"},
+        {CONF_USERNAME: "test-user", CONF_PASSWORD: "wrong"},
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "invalid_auth"}
+    assert result["errors"] == {"base": error}
     # Nothing is written until the login succeeds.
-    assert init_integration.data[CONF_USERNAME] != "new-user"
+    assert init_integration.data[CONF_PASSWORD] == "test-password"
+
+    mock_flow_client.login.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: "test-user", CONF_PASSWORD: "new-password"},
+    )
+    await hass.async_block_till_done()
+
+    assert result["reason"] == "reconfigure_successful"
+
+
+async def test_reconfigure_rejects_another_account(
+    hass, init_integration, mock_flow_client
+):
+    """Another account needs its own entry; one entry must not change hands."""
+    result = await init_integration.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: "other-user", CONF_PASSWORD: "other-password"},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_account"
+    assert init_integration.data[CONF_USERNAME] == "test-user"
+    assert init_integration.unique_id == "test-user"
+    mock_flow_client.login.assert_not_awaited()
 
 
 async def test_reconfigure_reloads_entry_with_new_credentials(
@@ -292,10 +338,97 @@ async def test_reconfigure_reloads_entry_with_new_credentials(
     result = await init_integration.start_reconfigure_flow(hass)
     await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_USERNAME: "new-user", CONF_PASSWORD: "new-password"},
+        {CONF_USERNAME: "test-user", CONF_PASSWORD: "new-password"},
     )
     await hass.async_block_till_done()
 
     assert init_integration.state is ConfigEntryState.LOADED
     assert init_integration.runtime_data is not runtime_data_before
     assert "update listener" not in caplog.text
+
+
+# ------------------------------------------------------------ translations ---
+
+COMPONENT_DIR = Path(__file__).parent.parent / "custom_components" / DOMAIN
+
+
+def _keys(node: dict, prefix: str = "") -> set[str]:
+    keys: set[str] = set()
+    for key, value in node.items():
+        path = f"{prefix}{key}"
+        keys |= _keys(value, f"{path}.") if isinstance(value, dict) else {path}
+    return keys
+
+
+@pytest.mark.parametrize("translation", ["en.json", "de.json"])
+def test_translations_match_strings(translation):
+    """Every text exists in each language, and no language has extra keys."""
+    strings = json.loads((COMPONENT_DIR / "strings.json").read_text("utf-8"))
+    translated = json.loads(
+        (COMPONENT_DIR / "translations" / translation).read_text("utf-8")
+    )
+
+    assert _keys(translated) == _keys(strings)
+
+
+# ------------------------------------------------------------------ reauth ---
+
+
+async def test_reauth_asks_only_for_the_password(
+    hass, init_integration, mock_flow_client
+):
+    result = await init_integration.start_reauth_flow(hass)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["description_placeholders"][CONF_USERNAME] == "test-user"
+    assert list(result["data_schema"].schema) == [CONF_PASSWORD]
+
+
+async def test_reauth_stores_new_password_and_reloads(
+    hass, init_integration, mock_flow_client_cls
+):
+    runtime_data_before = init_integration.runtime_data
+
+    result = await init_integration.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "new-password"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert dict(init_integration.data) == {
+        CONF_USERNAME: "test-user",
+        CONF_PASSWORD: "new-password",
+    }
+    assert init_integration.state is ConfigEntryState.LOADED
+    assert init_integration.runtime_data is not runtime_data_before
+    # The new password is checked against the stored user name.
+    assert mock_flow_client_cls.call_args.kwargs["username"] == "test-user"
+
+
+@pytest.mark.parametrize(("exc", "error"), LOGIN_ERRORS)
+async def test_reauth_login_error_shows_error(
+    hass, init_integration, mock_flow_client, exc, error
+):
+    mock_flow_client.login.side_effect = exc
+
+    result = await init_integration.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "wrong"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": error}
+    assert init_integration.data[CONF_PASSWORD] == "test-password"
+
+    mock_flow_client.login.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "new-password"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["reason"] == "reauth_successful"
+    assert init_integration.data[CONF_PASSWORD] == "new-password"

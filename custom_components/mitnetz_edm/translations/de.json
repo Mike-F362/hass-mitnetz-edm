@@ -10,6 +10,19 @@
           "reload_window": "Nachladefenster (Minuten)",
           "timeout": "Timeout (Sekunden)",
           "stale_intervals": "Wert gilt für max. N Messintervalle (danach 'unbekannt')"
+        },
+        "data_description": {
+          "update_interval": "Wie oft das Portal abgefragt wird. Ist das Intervall länger als das Messintervall des Zählers (meist 15 Minuten), erreicht nur der neueste Wert die Sensoren; die Langzeitstatistik bleibt vollständig.",
+          "reload_window": "Wie weit hinter den neuesten Wert jede Abfrage erneut zurückgreift, damit verspätete oder korrigierte Werte ankommen. Zusätzlich holt jede Abfrage alles seit Mitternacht vor zwei Tagen.",
+          "timeout": "Höchstdauer einer einzelnen Anfrage an das Portal.",
+          "stale_intervals": "Kommt so viele Messintervalle lang kein neuer Wert, melden die Sensoren 'unbekannt' statt des letzten Werts."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Mitnetz Strom EDM Passwort erneut eingeben",
+        "description": "Das Portal hat das Passwort für {username} abgelehnt. Bitte das aktuelle Passwort eingeben.",
+        "data": {
+          "password": "Passwort"
         }
       },
       "reconfigure": {
@@ -22,11 +35,14 @@
     },
     "error": {
       "invalid_auth": "Anmeldung fehlgeschlagen. Bitte Benutzername und Passwort prüfen.",
-      "cannot_connect": "Verbindung zum Mitnetz-EDM-Portal fehlgeschlagen."
+      "cannot_connect": "Verbindung zum Mitnetz-EDM-Portal fehlgeschlagen.",
+      "unknown": "Unerwarteter Fehler. Details stehen im Home-Assistant-Log."
     },
     "abort": {
       "already_configured": "Dieses Konto ist bereits konfiguriert.",
-      "reconfigure_successful": "Zugangsdaten erfolgreich aktualisiert."
+      "reauth_successful": "Passwort erfolgreich aktualisiert.",
+      "reconfigure_successful": "Zugangsdaten erfolgreich aktualisiert.",
+      "wrong_account": "Das ist ein anderes Konto. Ein weiteres Konto bitte über eine neue Einrichtung hinzufügen."
     }
   },
   "options": {
@@ -38,6 +54,12 @@
           "reload_window": "Nachladefenster (Minuten)",
           "timeout": "Timeout (Sekunden)",
           "stale_intervals": "Wert gilt für max. N Messintervalle (danach 'unbekannt')"
+        },
+        "data_description": {
+          "update_interval": "Wie oft das Portal abgefragt wird. Ist das Intervall länger als das Messintervall des Zählers (meist 15 Minuten), erreicht nur der neueste Wert die Sensoren; die Langzeitstatistik bleibt vollständig.",
+          "reload_window": "Wie weit hinter den neuesten Wert jede Abfrage erneut zurückgreift, damit verspätete oder korrigierte Werte ankommen. Zusätzlich holt jede Abfrage alles seit Mitternacht vor zwei Tagen.",
+          "timeout": "Höchstdauer einer einzelnen Anfrage an das Portal.",
+          "stale_intervals": "Kommt so viele Messintervalle lang kein neuer Wert, melden die Sensoren 'unbekannt' statt des letzten Werts."
         }
       }
     }

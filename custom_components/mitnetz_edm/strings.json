@@ -10,6 +10,19 @@
           "reload_window": "Reload window (minutes)",
           "timeout": "Timeout (seconds)",
           "stale_intervals": "Value valid for max. N measurement intervals (then 'unknown')"
+        },
+        "data_description": {
+          "update_interval": "How often the portal is polled. With an interval longer than the meter's measurement interval (usually 15 minutes) only the newest value reaches the sensors; long-term statistics stay complete.",
+          "reload_window": "How far behind the newest value every poll fetches again, so that late or corrected values are picked up. Every poll also fetches everything since midnight two days ago.",
+          "timeout": "Maximum time for a single request to the portal.",
+          "stale_intervals": "If no new value arrives for this many measurement intervals, the sensors report 'unknown' instead of the last value."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-enter Mitnetz Strom EDM password",
+        "description": "The portal rejected the password for {username}. Enter the current password.",
+        "data": {
+          "password": "Password"
         }
       },
       "reconfigure": {
@@ -22,11 +35,14 @@
     },
     "error": {
       "invalid_auth": "Login failed. Please check username and password.",
-      "cannot_connect": "Could not connect to the Mitnetz EDM portal."
+      "cannot_connect": "Could not connect to the Mitnetz EDM portal.",
+      "unknown": "Unexpected error. Details are in the Home Assistant log."
     },
     "abort": {
       "already_configured": "This account is already configured.",
-      "reconfigure_successful": "Credentials updated successfully."
+      "reauth_successful": "Password updated successfully.",
+      "reconfigure_successful": "Credentials updated successfully.",
+      "wrong_account": "This is a different account. To add another account, set up the integration again."
     }
   },
   "options": {
@@ -38,6 +54,12 @@
           "reload_window": "Reload window (minutes)",
           "timeout": "Timeout (seconds)",
           "stale_intervals": "Value valid for max. N measurement intervals (then 'unknown')"
+        },
+        "data_description": {
+          "update_interval": "How often the portal is polled. With an interval longer than the meter's measurement interval (usually 15 minutes) only the newest value reaches the sensors; long-term statistics stay complete.",
+          "reload_window": "How far behind the newest value every poll fetches again, so that late or corrected values are picked up. Every poll also fetches everything since midnight two days ago.",
+          "timeout": "Maximum time for a single request to the portal.",
+          "stale_intervals": "If no new value arrives for this many measurement intervals, the sensors report 'unknown' instead of the last value."
         }
       }
     }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 from typing import Any
 
@@ -53,19 +54,11 @@ class MitnetzEdmConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(user_input[CONF_USERNAME].lower())
             self._abort_if_unique_id_configured()
 
-            session = async_create_clientsession(self.hass)
-            client = MitnetzEdmApiClient(
-                session=session,
-                username=user_input[CONF_USERNAME],
-                password=user_input[CONF_PASSWORD],
-                timeout=DEFAULT_TIMEOUT_SEC,
+            error = await self._async_try_login(
+                user_input[CONF_USERNAME], user_input[CONF_PASSWORD]
             )
-            try:
-                await client.login()
-            except MitnetzAuthError:
-                errors["base"] = "invalid_auth"
-            except (MitnetzApiError, aiohttp.ClientError):
-                errors["base"] = "cannot_connect"
+            if error:
+                errors["base"] = error
             else:
                 return self.async_create_entry(
                     title=user_input[CONF_USERNAME],
@@ -110,32 +103,58 @@ class MitnetzEdmConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
+    async def async_step_reauth(
+        self, _entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Start reauthentication after the portal rejected the password."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the new password of the account the entry belongs to."""
+        errors: dict[str, str] = {}
+        reauth_entry = self._get_reauth_entry()
+        username = reauth_entry.data[CONF_USERNAME]
+
+        if user_input is not None:
+            error = await self._async_try_login(username, user_input[CONF_PASSWORD])
+            if error:
+                errors["base"] = error
+            else:
+                return self.async_update_reload_and_abort(
+                    reauth_entry,
+                    data_updates={CONF_PASSWORD: user_input[CONF_PASSWORD]},
+                )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({vol.Required(CONF_PASSWORD): str}),
+            description_placeholders={CONF_USERNAME: username},
+            errors=errors,
+        )
+
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Let the user update the stored username/password.
 
-        Credentials expire or get rotated; without this step the only way to
-        fix a failing login is to delete and re-add the entry, which discards
-        the entity registry entries and their history.
+        The user name may change only in spelling (the portal ignores case);
+        another account needs an entry of its own, or the entry's unique ID
+        would no longer match the account it polls.
         """
         errors: dict[str, str] = {}
         reconfigure_entry = self._get_reconfigure_entry()
 
         if user_input is not None:
-            session = async_create_clientsession(self.hass)
-            client = MitnetzEdmApiClient(
-                session=session,
-                username=user_input[CONF_USERNAME],
-                password=user_input[CONF_PASSWORD],
-                timeout=DEFAULT_TIMEOUT_SEC,
+            await self.async_set_unique_id(user_input[CONF_USERNAME].lower())
+            self._abort_if_unique_id_mismatch(reason="wrong_account")
+
+            error = await self._async_try_login(
+                user_input[CONF_USERNAME], user_input[CONF_PASSWORD]
             )
-            try:
-                await client.login()
-            except MitnetzAuthError:
-                errors["base"] = "invalid_auth"
-            except (MitnetzApiError, aiohttp.ClientError):
-                errors["base"] = "cannot_connect"
+            if error:
+                errors["base"] = error
             else:
                 return self.async_update_reload_and_abort(
                     reconfigure_entry,
@@ -156,6 +175,27 @@ class MitnetzEdmConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reconfigure", data_schema=schema, errors=errors
         )
+
+    async def _async_try_login(self, username: str, password: str) -> str | None:
+        """Sign in with the given credentials; return a form error key or None."""
+        client = MitnetzEdmApiClient(
+            session=async_create_clientsession(self.hass),
+            username=username,
+            password=password,
+            timeout=DEFAULT_TIMEOUT_SEC,
+        )
+        try:
+            await client.login()
+        except MitnetzAuthError:
+            return "invalid_auth"
+        # The client translates timeouts and network errors; catching them here
+        # as well keeps a slip in the client from ending the flow in a traceback.
+        except (MitnetzApiError, aiohttp.ClientError, TimeoutError):
+            return "cannot_connect"
+        except Exception:  # Flow boundary: show "unknown", keep the traceback.
+            _LOGGER.exception("Unexpected error while signing in")
+            return "unknown"
+        return None
 
     @staticmethod
     def async_get_options_flow(_config_entry: ConfigEntry) -> OptionsFlow:
