@@ -12,8 +12,33 @@ and recorded history.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-21
+
+### Upgrading from 1.0.0
+
+Release 1.0.0 shipped an older statistics import. On Home Assistant 2026.11
+and later it writes no long-term statistics at all, because Home Assistant
+rejects its metadata; on earlier versions most hours hold only about a third
+of the real energy. Updating stops the damage but does not repair the
+statistics already written. After updating:
+
+1. Restart Home Assistant once the update is installed.
+2. Call `mitnetz_edm.import_history` once, with `start` at the first day of
+   your data (at the latest the day you set up the integration) and `end` at
+   the current date and time.
+
+Affected statistics show hourly rows of `mitnetz_edm:<line_id>_power` with
+`min == max`, or no rows at all. The import recalculates the running total
+from the hour before `start`, but rows after `end` keep their old total: an
+`end` in the past leaves a step at that point, which the Energy Dashboard
+shows as one hour with a large positive or negative value. Long ranges take a
+while, since the portal is asked for seven days per request and line.
+
 ### Fixed
 
+- The options entered in the setup dialog (update interval, reload window,
+  validity, timeout) were discarded and the defaults stored instead. They are
+  now saved with the entry.
 - Long-term statistics held only about a third of the real energy. Every poll
   re-fetched a window that started mid-hour and advanced by one interval per
   poll, and each poll replaced that first hour's row with the partial sum - so
@@ -50,26 +75,13 @@ and recorded history.
 
 ### Added
 
-- `pyproject.toml` with ruff and mypy configuration, and a GitHub Actions
-  workflow running ruff, hassfest, HACS validation and the test suite.
-- `hacs.json` declaring the minimum Home Assistant version.
-- `NOTICE` carrying the trademark statement, so `LICENSE` stays a verbatim MIT
-  text that GitHub's licence detection recognises.
-- Community files: issue forms that require the diagnostics download and the
-  OBIS codes, a pull request template, `CONTRIBUTING.md`, `SECURITY.md`,
-  `CODE_OF_CONDUCT.md` and a Dependabot configuration for the workflow actions.
+- A generic integration icon of its own under `brand/` (not the MITNETZ
+  logo), so HACS and Home Assistant show an icon.
 - At debug level the API client logs the raw values of every fetched series,
   so a processing error can be told apart from wrong portal data.
 
 ### Changed
 
-- Sensor display names are English and collected as `NAME_*` constants in
-  `const.py`. Renaming leaves entity IDs and recorded history intact, since the
-  entity registry is keyed by unique ID.
-- The persistent notification raised after the login retries are exhausted is
-  English and points at the reconfigure flow.
-- `MeasurementKind`, `Quantity` and `Direction` are `StrEnum` rather than
-  `(str, Enum)`; pairwise iteration uses `itertools.pairwise`.
 - The config entry no longer registers an update listener; saving the options
   reloads the entry through `OptionsFlowWithReload`. Home Assistant 2026.10
   logs a deprecation warning when the reconfigure flow updates an entry that
@@ -109,6 +121,24 @@ entries below describe the resulting integration rather than that history.
 - Test suite running against a real Home Assistant instance including the
   recorder, plus an opt-in suite against the live portal
   (`pytest -m live`, see `tests/live_config.example.json`).
+- `pyproject.toml` with ruff and mypy configuration, and a GitHub Actions
+  workflow running ruff, hassfest, HACS validation and the test suite.
+- `hacs.json` declaring the minimum Home Assistant version.
+- `NOTICE` carrying the trademark statement, so `LICENSE` stays a verbatim MIT
+  text that GitHub's licence detection recognises.
+- Community files: issue forms that require the diagnostics download and the
+  OBIS codes, a pull request template, `CONTRIBUTING.md`, `SECURITY.md`,
+  `CODE_OF_CONDUCT.md` and a Dependabot configuration for the workflow actions.
+
+### Changed
+
+- Sensor display names are English and collected as `NAME_*` constants in
+  `const.py`. Renaming leaves entity IDs and recorded history intact, since the
+  entity registry is keyed by unique ID.
+- The persistent notification raised after the login retries are exhausted is
+  English and points at the reconfigure flow.
+- `MeasurementKind`, `Quantity` and `Direction` are `StrEnum` rather than
+  `(str, Enum)`; pairwise iteration uses `itertools.pairwise`.
 
 ### Fixed
 
@@ -137,5 +167,6 @@ entries below describe the resulting integration rather than that history.
   well known to be re-identifiable. Test fixtures are pseudonymised, and
   credentials for the live tests are read from a git-ignored config file.
 
-[Unreleased]: https://github.com/Mike-F362/hass-mitnetz-edm/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Mike-F362/hass-mitnetz-edm/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Mike-F362/hass-mitnetz-edm/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Mike-F362/hass-mitnetz-edm/releases/tag/v1.0.0
